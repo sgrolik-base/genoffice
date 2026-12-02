@@ -51,6 +51,23 @@ afterEach(async () => {
 })
 
 describe('live annotation controls', () => {
+  it('keeps focus in a new text draft through the native pointer default action', async () => {
+    await act(async () => button('Text overlay').click())
+    const surface = host.querySelector<HTMLDivElement>('.show-annotations-surface')!
+    surface.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 540 }) as DOMRect
+    const event = new MouseEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 100,
+      clientY: 100,
+    })
+    await act(async () => surface.dispatchEvent(event))
+    // Otherwise Chromium's following mousedown blurs and immediately closes the draft.
+    expect(event.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(host.querySelector('.show-overlay-text-input'))
+  })
+
   it('moves an existing text overlay without letting the captured click advance', async () => {
     await act(async () => paste(document.body, 'Move this text'))
     const surface = host.querySelector<HTMLDivElement>('.show-annotations-surface')!
