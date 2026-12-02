@@ -271,6 +271,7 @@ export function ShowAnnotations({
     lastPoint.current = point
     if (controller.tool === 'text') {
       event.preventDefault()
+      if (textDraft) addText(textDraft.text, textDraft.point)
       setTextDraft({ point, text: '' })
       return
     }

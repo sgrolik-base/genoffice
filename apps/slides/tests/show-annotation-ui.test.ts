@@ -51,6 +51,31 @@ afterEach(async () => {
 })
 
 describe('live annotation controls', () => {
+  it('commits typed text before starting a draft at another position', async () => {
+    await act(async () => button('Text overlay').click())
+    const surface = host.querySelector<HTMLDivElement>('.show-annotations-surface')!
+    surface.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 540 }) as DOMRect
+    const down = (x: number) =>
+      surface.dispatchEvent(
+        new MouseEvent('pointerdown', {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          clientX: x,
+          clientY: 100,
+        }),
+      )
+    await act(async () => down(100))
+    const input = host.querySelector<HTMLTextAreaElement>('.show-overlay-text-input')!
+    await act(async () => {
+      input.value = 'Keep this phrase'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => down(400))
+    expect(host.querySelector('[data-show-text]')?.textContent).toBe('Keep this phrase')
+    expect(host.querySelector<HTMLTextAreaElement>('.show-overlay-text-input')?.value).toBe('')
+  })
+
   it('keeps focus in a new text draft through the native pointer default action', async () => {
     await act(async () => button('Text overlay').click())
     const surface = host.querySelector<HTMLDivElement>('.show-annotations-surface')!
