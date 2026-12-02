@@ -282,7 +282,17 @@ export {
   type ChartDataTable,
 } from './chart'
 export { parseChartExXml } from './chartex'
-export { getSlideNotes, setSlideNotes, notesPathForSlide, unescapeXml } from './notes'
+export {
+  getSlideNotes,
+  setSlideNotes,
+  notesPathForSlide,
+  unescapeXml,
+  getSlideNotesFormatting,
+  formatSlideNotesRange,
+  type NotesEmphasisPatch,
+  type NotesFormattingRun,
+  type SlideNotesFormatting,
+} from './notes'
 export {
   getSlideComments,
   addSlideComment,

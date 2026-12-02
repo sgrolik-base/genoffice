@@ -43,6 +43,7 @@ import {
   setSlideHidden,
   setSlideLayout,
   setSlideNotes,
+  formatSlideNotesRange,
   setSlideSize,
   setSlideTransition,
   elementSpid,
@@ -667,6 +668,39 @@ sectionOp('moveSection', (op, ctx) =>
 )
 
 // ── notes / comments ────────────────────────────────────────────────────
+
+register({
+  name: 'formatNotesRange',
+  validate(op, ctx) {
+    resolveSlide(ctx, op)
+    if (
+      !Number.isInteger(op.start) ||
+      !Number.isInteger(op.end) ||
+      (op.start as number) < 0 ||
+      (op.end as number) <= (op.start as number)
+    ) {
+      throw new GuidedError('op "formatNotesRange" needs a non-empty integer start/end selection.')
+    }
+    if (
+      (op.bold !== undefined && typeof op.bold !== 'boolean') ||
+      (op.italic !== undefined && typeof op.italic !== 'boolean') ||
+      (op.bold === undefined && op.italic === undefined)
+    ) {
+      throw new GuidedError('op "formatNotesRange" needs boolean bold and/or italic.')
+    }
+  },
+  apply(op, ctx): OpRecord {
+    const { index } = resolveSlide(ctx, op)
+    const patch = {
+      ...(typeof op.bold === 'boolean' ? { bold: op.bold } : {}),
+      ...(typeof op.italic === 'boolean' ? { italic: op.italic } : {}),
+    }
+    if (!formatSlideNotesRange(ctx.opened, index, op.start as number, op.end as number, patch)) {
+      throw new GuidedError('op "formatNotesRange": selected notes could not be formatted.')
+    }
+    return { op, after: patch }
+  },
+})
 
 register({
   name: 'setNotes',

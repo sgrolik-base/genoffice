@@ -10,6 +10,7 @@ import { rendererUrl } from '@genoffice/electron-utils'
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import type { WebContents } from 'electron'
 import type { AudienceNavAction, ShowInkEvent, ShowSyncState } from '../shared/ipc'
+import type { ShowAnnotation } from '../shared/show-annotations'
 import { runtime, sessions, viewerWcIds, windowRefs } from './session-state'
 
 interface PresenterShow {
@@ -17,6 +18,7 @@ interface PresenterShow {
   audienceWin: BrowserWindow | null
   /** Most recent sync state: audience-ready re-sends it when the audience window mounts after the broadcast */
   lastSync: ShowSyncState | null
+  annotations: Map<number, ShowAnnotation[]>
 }
 const presenterShows = new Map<number, PresenterShow>()
 /** Audience wc.id -> presenter wc.id (routing for navigation actions sent back) */
@@ -57,7 +59,12 @@ export function registerPresenterIpc(): void {
   ipcMain.handle('slides:presenter-start', (e) => {
     const existing = presenterShows.get(e.sender.id)
     if (existing) return { audience: existing.audienceWin != null }
-    const show: PresenterShow = { presenterWc: e.sender, audienceWin: null, lastSync: null }
+    const show: PresenterShow = {
+      presenterWc: e.sender,
+      audienceWin: null,
+      lastSync: null,
+      annotations: new Map(),
+    }
     presenterShows.set(e.sender.id, show)
     e.sender.once('destroyed', () => closePresenterShow(e.sender.id))
 
@@ -104,13 +111,24 @@ export function registerPresenterIpc(): void {
   ipcMain.on('slides:presenter-sync', (e, state: ShowSyncState) => {
     const show = presenterShows.get(e.sender.id)
     if (!show) return
-    show.lastSync = state
+    const synced = { ...state, annotations: show.annotations.get(state.idx) ?? [] }
+    show.lastSync = synced
     const wc = show.audienceWin?.webContents
-    if (wc && !wc.isDestroyed()) wc.send('slides:show-sync', state)
+    if (wc && !wc.isDestroyed()) wc.send('slides:show-sync', synced)
   })
 
   ipcMain.on('slides:presenter-ink', (e, ev: ShowInkEvent) => {
-    const wc = presenterShows.get(e.sender.id)?.audienceWin?.webContents
+    const show = presenterShows.get(e.sender.id)
+    if (!show) return
+    if (ev.type === 'annotations') {
+      show.annotations.set(ev.slideIndex, ev.items)
+      if (show.lastSync?.idx !== ev.slideIndex) return
+      show.lastSync = { ...show.lastSync, annotations: ev.items }
+    } else if (ev.type === 'clear' && show.lastSync) {
+      show.annotations.set(show.lastSync.idx, [])
+      show.lastSync = { ...show.lastSync, annotations: [] }
+    }
+    const wc = show.audienceWin?.webContents
     if (wc && !wc.isDestroyed()) wc.send('slides:show-ink', ev)
   })
 

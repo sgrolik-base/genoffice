@@ -47,6 +47,10 @@ import {
   type RehearseTiming,
 } from '../slideshow-utils'
 import { liftShowCurtain } from '../show-actions'
+import { useShowAnnotations, isShowControlTarget } from '../show-annotations'
+import { ShowAnnotations, ShowAnnotationToolbar } from './ShowAnnotations'
+import { showAnnotationLabels } from './show-annotation-labels'
+import { InkLayer } from './ShowInk'
 
 const ANIMATED = [
   'fade',
@@ -99,6 +103,12 @@ export function SlideShowView({
   )
   const [pos, setPos] = useState(() => Math.max(0, order.indexOf(startAt)))
   const [ended, setEnded] = useState(false)
+  const annotations = useShowAnnotations(order[pos]!)
+  const labels = showAnnotationLabels(t)
+  const [laser, setLaser] = useState<{ x: number; y: number } | null>(null)
+  useEffect(() => {
+    setLaser(null)
+  }, [pos])
   /** Current transition animation: kind + replay nonce (key change re-triggers the CSS animation) */
   const [anim, setAnim] = useState<{ kind: TransitionKind; nonce: number }>({
     kind: 'none',
@@ -448,6 +458,7 @@ export function SlideShowView({
   // Escape while open; the slide grid closes on Escape instead of ending the show.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isShowControlTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
       if (menuRef.current) return
       if (gridRef.current) {
         if (e.key === 'Escape') {
@@ -492,6 +503,7 @@ export function SlideShowView({
   }, [next, prev, goTo, order, ended, setKeys])
 
   const onRootClick = (e: React.MouseEvent) => {
+    if (isShowControlTarget(e.target) || annotations.tool !== 'pointer') return
     if ((e.target as Element).closest('.ctx-menu, .ss-grid')) return
     if (showKeysRef.current.screen !== 'none') {
       setKeys(INITIAL_SHOW_KEYS)
@@ -502,6 +514,7 @@ export function SlideShowView({
 
   if (!slide) return null
   const fitW = Math.round(Math.min(size.w, (size.h * slide.widthPx) / slide.heightPx))
+  const fitH = Math.round((fitW * slide.heightPx) / slide.widthPx)
   // Rehearsal timer bar values: current page dwell (including earlier revisit accumulation) + total elapsed
   const rehearse = rehearseRef.current
   const sinceEntered = rehearse ? Date.now() - rehearse.enteredAt : 0
@@ -559,54 +572,69 @@ export function SlideShowView({
         <div className="ss-end">{t('paneShowEndedClick')}</div>
       ) : (
         <>
-          {morph && slides[morph.fromIdx] && slides[morph.toIdx] ? (
-            <div key={`morph-${morph.nonce}`} className="ss-frame">
-              <MorphStage
-                from={slides[morph.fromIdx]!}
-                to={slides[morph.toIdx]!}
-                fromKeys={keysRef.current[morph.fromIdx] ?? []}
-                toKeys={keysRef.current[morph.toIdx] ?? []}
-                images={images}
-                width={fitW}
-                onDone={() => setMorph(null)}
-              />
-            </div>
-          ) : (
-            <div
-              key={anim.nonce}
-              className={`ss-frame${anim.kind !== 'none' ? ` ss-anim-${anim.kind}` : ''}`}
-            >
-              <div
-                style={{ position: 'relative', width: fitW, margin: '0 auto' }}
-                onClick={(e) => {
-                  const target = linkAt(e)
-                  if (!target) return // Bubbles to the root onClick → next page
-                  e.stopPropagation()
-                  followLink(target)
-                }}
-                onMouseMove={(e) => {
-                  e.currentTarget.style.cursor = linkAt(e) ? 'pointer' : ''
-                }}
-              >
-                <AnimatedSlideStage
-                  slide={shownSlide!}
+          <div className="ss-stagebox ss-presenter-frame" style={{ width: fitW, height: fitH }}>
+            {morph && slides[morph.fromIdx] && slides[morph.toIdx] ? (
+              <div key={`morph-${morph.nonce}`} className="ss-frame">
+                <MorphStage
+                  from={slides[morph.fromIdx]!}
+                  to={slides[morph.toIdx]!}
+                  fromKeys={keysRef.current[morph.fromIdx] ?? []}
+                  toKeys={keysRef.current[morph.toIdx] ?? []}
                   images={images}
                   width={fitW}
-                  states={player.states}
-                />
-                <ShowMediaLayer
-                  key={order[pos]!}
-                  slide={recordMode ? shownSlide! : slide}
-                  hiddenIds={narrationIds}
-                  slideIndex={order[pos]!}
-                  width={fitW}
-                  commands={player.mediaCmds}
-                  epoch={player.epoch}
-                  mediaBase={player.mediaBase}
+                  onDone={() => setMorph(null)}
                 />
               </div>
-            </div>
-          )}
+            ) : (
+              <div
+                key={anim.nonce}
+                className={`ss-frame${anim.kind !== 'none' ? ` ss-anim-${anim.kind}` : ''}`}
+              >
+                <div
+                  style={{ position: 'relative', width: fitW, margin: '0 auto' }}
+                  onClick={(e) => {
+                    if (annotations.tool !== 'pointer') return
+                    const target = linkAt(e)
+                    if (!target) return // Bubbles to the root onClick → next page
+                    e.stopPropagation()
+                    followLink(target)
+                  }}
+                  onMouseMove={(e) => {
+                    e.currentTarget.style.cursor = linkAt(e) ? 'pointer' : ''
+                  }}
+                >
+                  <AnimatedSlideStage
+                    slide={shownSlide!}
+                    images={images}
+                    width={fitW}
+                    states={player.states}
+                  />
+                  <ShowMediaLayer
+                    key={order[pos]!}
+                    slide={recordMode ? shownSlide! : slide}
+                    hiddenIds={narrationIds}
+                    slideIndex={order[pos]!}
+                    width={fitW}
+                    commands={player.mediaCmds}
+                    epoch={player.epoch}
+                    mediaBase={player.mediaBase}
+                  />
+                </div>
+              </div>
+            )}
+            <InkLayer strokes={[]} laser={laser} width={fitW} height={fitH} />
+            <ShowAnnotations
+              key={order[pos]!}
+              controller={annotations}
+              labels={labels}
+              width={fitW}
+              height={fitH}
+              onLaser={setLaser}
+            />
+          </div>
+          <div className="ss-annotation-tools">
+            <ShowAnnotationToolbar controller={annotations} labels={labels} />
+          </div>
           {recordMode && (
             <RecordingBar
               phase={recording.phase}

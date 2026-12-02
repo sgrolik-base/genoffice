@@ -21,7 +21,12 @@ import { AnimatedSlideStage, useAnimPlayer } from './AnimatedSlide'
 import { ShowMediaLayer } from './ShowMediaLayer'
 import { useI18n } from '../i18n/locale'
 import { SlideThumb } from '../SlideThumb'
-import { InkLayer, type InkStroke } from './ShowInk'
+import { InkLayer } from './ShowInk'
+import type { SlideNotesFormatting } from '@genoffice/pptx-engine'
+import { useShowAnnotations, isShowControlTarget } from '../show-annotations'
+import { ShowAnnotations, ShowAnnotationToolbar } from './ShowAnnotations'
+import { showAnnotationLabels } from './show-annotation-labels'
+import { PresenterNotes } from './PresenterNotes'
 import {
   gotoPosition,
   INITIAL_SHOW_KEYS,
@@ -38,10 +43,8 @@ const IS_MAC = navigator.platform.toLowerCase().includes('mac')
 const SIDE_W = 340
 const TOP_H = 44
 const TIMER_H = 40
-const BOTTOM_H = 56
+const BOTTOM_H = 112
 const FILM_H = 118
-
-const PEN_COLOR = '#e53935'
 
 /** Elapsed show seconds → mm:ss (past 1 hour minutes keep accumulating) */
 function fmtElapsed(sec: number): string {
@@ -89,7 +92,11 @@ export function PresenterView({
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
   /** Per-page animation lists + notes (prefetched once on entry, zero IPC on page turns) */
   const [allAnims, setAllAnims] = useState<AnimationItem[][] | null>(null)
-  const [allNotes, setAllNotes] = useState<string[]>([])
+  const [notesFormatting, setNotesFormatting] = useState<SlideNotesFormatting>({
+    text: '',
+    runs: [],
+  })
+  const notesRequest = useRef(0)
   /** How the current page was entered: forward = initial state playing step by step, others = all-finished state */
   const navModeRef = useRef<'fresh' | 'all'>('fresh')
   /** Whether an external audience window was opened (swap-displays button availability) */
@@ -112,26 +119,35 @@ export function PresenterView({
   // ── Notes font size ──────────────────────────────────────────────────
   const [noteSize, setNoteSize] = useState(15)
 
-  // ── Ink/laser pointer ───────────────────────────────────────────────
-  const [tool, setTool] = useState<'none' | 'pen' | 'laser'>('none')
-  const [strokes, setStrokes] = useState<InkStroke[]>([])
+  const annotations = useShowAnnotations(order[pos]!)
+  const labels = showAnnotationLabels(t)
   const [laser, setLaser] = useState<{ x: number; y: number } | null>(null)
-  const stageboxRef = useRef<HTMLDivElement>(null)
-  const drawingRef = useRef(false)
-  const laserSentAtRef = useRef(0)
+  const updateLaser = useCallback((point: { x: number; y: number } | null) => {
+    setLaser(point)
+    window.slidesApi.presenterInk({ type: 'laser', x: point?.x ?? -1, y: point?.y ?? -1 })
+  }, [])
 
   useEffect(() => {
     let cancelled = false
     void Promise.all(slides.map((_, i) => window.slidesApi.getAnimations(i))).then((lists) => {
       if (!cancelled) setAllAnims(lists)
     })
-    void Promise.all(slides.map((_, i) => window.slidesApi.getNotes(i))).then((notes) => {
-      if (!cancelled) setAllNotes(notes)
-    })
     return () => {
       cancelled = true
     }
   }, [slides])
+
+  useEffect(() => {
+    let cancelled = false
+    const request = ++notesRequest.current
+    setNotesFormatting({ text: '', runs: [] })
+    void window.slidesApi.getNotesFormatting(order[pos]!).then((value) => {
+      if (!cancelled && notesRequest.current === request) setNotesFormatting(value)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [order, pos])
 
   const slide = slides[order[pos]!]
   const player = useAnimPlayer(slide?.heightPx ?? 540, slide?.widthPx ?? 960)
@@ -170,12 +186,10 @@ export function PresenterView({
     window.slidesApi.presenterSync(state)
   }, [player.epoch, player.played, player.playing, ended, blank])
 
-  // Clear ink on page turn (the audience side clears in sync)
+  // Annotations stay with their slide; only the transient laser clears on navigation.
   useEffect(() => {
-    setStrokes([])
-    setLaser(null)
-    window.slidesApi.presenterInk({ type: 'clear' })
-  }, [pos])
+    updateLaser(null)
+  }, [pos, updateLaser])
 
   const exitRef = useRef(() => {})
   exitRef.current = () => onExit(order[Math.min(pos, order.length - 1)] ?? startAt)
@@ -278,6 +292,7 @@ export function PresenterView({
   // Keyboard navigation (capture beats the editor's generic shortcuts; keys match SlideShowView)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (isShowControlTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
       const r = reduceShowKey(showKeysRef.current, e.key)
       if (!r) return
       e.preventDefault()
@@ -321,71 +336,6 @@ export function PresenterView({
       ?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
   }, [pos])
 
-  const clearInk = useCallback(() => {
-    setStrokes([])
-    setLaser(null)
-    window.slidesApi.presenterInk({ type: 'clear' })
-  }, [])
-
-  // ── Ink pointer events (normalized coordinates, each side restores its own) ────────────
-  const normPoint = useCallback((e: React.PointerEvent): { x: number; y: number } | null => {
-    const r = stageboxRef.current?.getBoundingClientRect()
-    if (!r || r.width === 0 || r.height === 0) return null
-    return {
-      x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
-      y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
-    }
-  }, [])
-
-  const onStagePointerDown = useCallback(
-    (e: React.PointerEvent) => {
-      if (tool !== 'pen') return
-      const p = normPoint(e)
-      if (!p) return
-      e.currentTarget.setPointerCapture(e.pointerId)
-      drawingRef.current = true
-      setStrokes((ss) => [...ss, { color: PEN_COLOR, points: [p.x, p.y] }])
-      window.slidesApi.presenterInk({ type: 'stroke-start', x: p.x, y: p.y, color: PEN_COLOR })
-    },
-    [tool, normPoint],
-  )
-
-  const onStagePointerMove = useCallback(
-    (e: React.PointerEvent) => {
-      if (tool === 'pen' && drawingRef.current) {
-        const p = normPoint(e)
-        if (!p) return
-        setStrokes((ss) => {
-          const last = ss[ss.length - 1]
-          if (!last) return ss
-          return [...ss.slice(0, -1), { ...last, points: [...last.points, p.x, p.y] }]
-        })
-        window.slidesApi.presenterInk({ type: 'stroke-move', x: p.x, y: p.y })
-      } else if (tool === 'laser') {
-        const p = normPoint(e)
-        if (!p) return
-        setLaser(p)
-        const now = performance.now()
-        if (now - laserSentAtRef.current > 30) {
-          laserSentAtRef.current = now
-          window.slidesApi.presenterInk({ type: 'laser', x: p.x, y: p.y })
-        }
-      }
-    },
-    [tool, normPoint],
-  )
-
-  const onStagePointerUp = useCallback(() => {
-    drawingRef.current = false
-  }, [])
-
-  const onStagePointerLeave = useCallback(() => {
-    if (tool === 'laser') {
-      setLaser(null)
-      window.slidesApi.presenterInk({ type: 'laser', x: -1, y: -1 })
-    }
-  }, [tool])
-
   if (!slide) return null
 
   // Left main area auto-fit: subtract the right column/top bar/timer row/toolbar/thumbnail strip, then take the max fit by aspect ratio
@@ -396,7 +346,6 @@ export function PresenterView({
   const fitH = Math.round(fitW / ar)
 
   const nextSlide = ended ? null : (slides[order[pos + 1] ?? -1] ?? null)
-  const notes = allNotes[order[pos]!] ?? ''
 
   const useShow = () => {
     keepFsRef.current = true
@@ -462,7 +411,7 @@ export function PresenterView({
           <div
             className="pv-stage"
             onClick={
-              tool === 'none'
+              annotations.tool === 'pointer'
                 ? () => (blank === 'none' ? next() : setKeys(INITIAL_SHOW_KEYS))
                 : undefined
             }
@@ -470,15 +419,7 @@ export function PresenterView({
             {ended ? (
               <div className="pv-end">{t('panePresenterEnded')}</div>
             ) : (
-              <div
-                ref={stageboxRef}
-                className={`pv-stagebox${tool !== 'none' ? ` pv-tool-${tool}` : ''}`}
-                style={{ width: fitW, height: fitH }}
-                onPointerDown={onStagePointerDown}
-                onPointerMove={onStagePointerMove}
-                onPointerUp={onStagePointerUp}
-                onPointerLeave={onStagePointerLeave}
-              >
+              <div className="pv-stagebox" style={{ width: fitW, height: fitH }}>
                 <AnimatedSlideStage
                   slide={slide}
                   images={images}
@@ -496,7 +437,22 @@ export function PresenterView({
                   muted
                   interactive={false}
                 />
-                <InkLayer strokes={strokes} laser={laser} width={fitW} height={fitH} />
+                <InkLayer strokes={[]} laser={laser} width={fitW} height={fitH} />
+                <ShowAnnotations
+                  key={order[pos]!}
+                  controller={annotations}
+                  width={fitW}
+                  height={fitH}
+                  labels={labels}
+                  onLaser={updateLaser}
+                  onSnapshot={(items) =>
+                    window.slidesApi.presenterInk({
+                      type: 'annotations',
+                      slideIndex: order[pos]!,
+                      items,
+                    })
+                  }
+                />
                 {blank !== 'none' && (
                   <div
                     className={blank === 'black' ? 'pv-black' : 'pv-white'}
@@ -509,41 +465,14 @@ export function PresenterView({
             )}
           </div>
           <div className="pv-bottomrow">
-            <div className="pv-tools">
-              <button
-                className={`pv-tool-btn${tool === 'pen' ? ' pv-tool-on' : ''}`}
-                onClick={() => setTool((cur) => (cur === 'pen' ? 'none' : 'pen'))}
-                data-tip={t('panePresenterPen')}
-                aria-label={t('panePresenterPen')}
-              >
-                ✎
-              </button>
-              <button
-                className={`pv-tool-btn${tool === 'laser' ? ' pv-tool-on' : ''}`}
-                onClick={() => setTool((cur) => (cur === 'laser' ? 'none' : 'laser'))}
-                data-tip={t('panePresenterLaser')}
-                aria-label={t('panePresenterLaser')}
-              >
-                ◉
-              </button>
-              <button
-                className="pv-tool-btn"
-                disabled={strokes.length === 0}
-                onClick={clearInk}
-                data-tip={t('panePresenterEraseInk')}
-                aria-label={t('panePresenterEraseInk')}
-              >
-                ⌫
-              </button>
-              <button
-                className={`pv-tool-btn${blank === 'black' ? ' pv-tool-on' : ''}`}
-                onClick={() => setKeys(toggleScreen(showKeysRef.current, 'black'))}
-                data-tip={t('panePresenterBlackTip')}
-                aria-label={t('panePresenterBlackTip')}
-              >
-                ▮
-              </button>
-            </div>
+            <ShowAnnotationToolbar controller={annotations} labels={labels} />
+            <button
+              className="pv-tool-btn"
+              aria-label={t('panePresenterBlackTip')}
+              onClick={() => setKeys(toggleScreen(showKeysRef.current, 'black'))}
+            >
+              ▮
+            </button>
             <div className="pv-nav">
               <button
                 className="pv-round"
@@ -571,7 +500,6 @@ export function PresenterView({
                 ›
               </button>
             </div>
-            <div className="pv-tools" style={{ visibility: 'hidden' }} aria-hidden />
           </div>
         </div>
         <div className="pv-side">
@@ -584,9 +512,23 @@ export function PresenterView({
             )}
           </div>
           <div className="pv-section-label">{t('panePresenterNotes')}</div>
-          <div className="pv-notes" style={{ fontSize: noteSize }}>
-            {notes.trim() ? notes : t('panePresenterNoNotes')}
-          </div>
+          <PresenterNotes
+            formatting={notesFormatting}
+            fontSize={noteSize}
+            labels={{
+              bold: t('ribbonBold'),
+              italic: t('ribbonItalic'),
+              empty: t('panePresenterNoNotes'),
+            }}
+            onFormat={(start, end, patch) => {
+              const request = notesRequest.current
+              void window.slidesApi
+                .formatNotesRange({ slideIndex: order[pos]!, start, end, patch })
+                .then((value) => {
+                  if (value && notesRequest.current === request) setNotesFormatting(value)
+                })
+            }}
+          />
           <div className="pv-notes-size">
             <button
               className="pv-mini-btn"

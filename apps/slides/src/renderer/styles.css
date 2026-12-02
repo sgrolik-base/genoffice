@@ -7205,12 +7205,191 @@ body.show-curtain::after {
 }
 
 .presenter .pv-bottomrow {
-  height: 56px;
+  height: 112px;
   flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   padding: 0 24px;
+}
+
+/* Live overlay geometry follows the slide; tool chrome uses semantic UI tokens. */
+.show-annotations-surface,
+.show-annotation-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.show-annotations-surface {
+  z-index: 4;
+  touch-action: none;
+}
+.show-annotation-layer svg {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+.show-overlay-text,
+.show-overlay-text-input {
+  position: absolute;
+  white-space: pre-wrap;
+  line-height: 1.25;
+  font-family: sans-serif;
+  overflow-wrap: anywhere;
+  max-width: 90%;
+}
+.show-overlay-text-movable {
+  pointer-events: auto;
+  cursor: move;
+  user-select: none;
+}
+.show-overlay-text-input {
+  pointer-events: auto;
+  min-width: 180px;
+  min-height: 64px;
+  padding: 4px;
+  border: 1px solid var(--accent);
+  outline: none;
+  background: var(--surface);
+  resize: both;
+}
+.show-annotation-tool-text {
+  cursor: text;
+}
+.show-annotation-tool-pen,
+.show-annotation-tool-highlighter,
+.show-annotation-tool-rectangle,
+.show-annotation-tool-ellipse,
+.show-annotation-tool-line,
+.show-annotation-tool-arrow {
+  cursor: crosshair;
+}
+.show-annotation-toolbar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  line-height: 1.3;
+  z-index: 12;
+}
+.show-annotation-toolbar button,
+.show-annotation-toolbar select,
+.presenter-notes-toolbar button {
+  min-height: 30px;
+  min-width: 30px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--surface);
+  cursor: pointer;
+}
+.show-annotation-toolbar button:hover,
+.show-annotation-toolbar button[aria-pressed='true'],
+.presenter-notes-toolbar button[aria-pressed='true'] {
+  background: var(--hover);
+  border-color: var(--accent);
+}
+.show-annotation-toolbar button:disabled,
+.presenter-notes-toolbar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.show-color-palette {
+  display: flex;
+  gap: 3px;
+}
+.show-annotation-toolbar .show-color-swatch {
+  min-width: 20px;
+  width: 20px;
+  min-height: 22px;
+}
+.show-color-popover-wrap {
+  position: relative;
+}
+.show-color-wheel {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  width: 210px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 4px 20px var(--border);
+  z-index: 20;
+}
+.show-color-wheel label {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  font-size: 12px;
+}
+.show-color-wheel input {
+  width: 100%;
+  color: var(--text);
+  background: var(--surface);
+}
+.show-color-disc {
+  position: relative;
+  width: 144px;
+  height: 144px;
+  margin: auto;
+}
+.show-color-disc canvas {
+  display: block;
+  touch-action: none;
+}
+.show-color-position {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--text);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.slideshow .ss-presenter-frame {
+  position: relative;
+  flex: none;
+}
+.ss-annotation-tools {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  z-index: 12;
+}
+.presenter .pv-bottomrow > .show-annotation-toolbar {
+  flex: 1 1 100%;
+}
+.presenter .presenter-notes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.presenter-notes-toolbar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 14px;
+}
+.presenter-notes-content {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  padding: 8px 14px;
+  color: inherit;
+  line-height: 1.6;
+  cursor: text;
 }
 
 .presenter .pv-tools {

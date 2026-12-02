@@ -9,7 +9,14 @@ import type { AiPanelPrefs } from '@genoffice/ui'
  * them to the model and rebuilds the RenderSlide.
  */
 import type { RenderSlide } from '@genoffice/pptx-render'
-import type { CustGeomPathCmd, SlideComment, SectionInfo } from '@genoffice/pptx-engine'
+import type {
+  CustGeomPathCmd,
+  SlideComment,
+  SectionInfo,
+  SlideNotesFormatting,
+  NotesEmphasisPatch,
+} from '@genoffice/pptx-engine'
+import type { ShowAnnotation } from './show-annotations'
 import type { FontSizeStep } from '@genoffice/pptx-ops/font-size'
 // the font catalog's shape is the store's to declare, not a copy kept in step by hand
 import type { CatalogEntry as FontCatalogEntry } from '@genoffice/electron-utils/font-store'
@@ -999,6 +1006,13 @@ export interface SetNotesOp {
   text: string
 }
 
+export interface FormatNotesRangeOp {
+  slideIndex: number
+  start: number
+  end: number
+  patch: NotesEmphasisPatch
+}
+
 /** Add a comment (the author is the system username fetched by the main process). */
 export interface AddCommentOp {
   slideIndex: number
@@ -1329,10 +1343,13 @@ export interface ShowSyncState {
   black: boolean
   /** Presenter toggled white screen (W key); absent from older presenters */
   white?: boolean
+  /** Current session-only overlays, including late audience hydration. */
+  annotations?: ShowAnnotation[]
 }
 
 /** Presenter ink/laser event; coordinates are 0..1 normalized relative to the slide area (laser x<0 = off) */
 export type ShowInkEvent =
+  | { type: 'annotations'; slideIndex: number; items: ShowAnnotation[] }
   | { type: 'laser'; x: number; y: number }
   | { type: 'stroke-start'; x: number; y: number; color: string }
   | { type: 'stroke-move'; x: number; y: number }
@@ -1696,6 +1713,8 @@ export interface SlidesApi {
   moveSlides: (op: MoveSlidesOp) => Promise<(SlideUpdate & { sections: SectionInfo[] }) | null>
   /** Plain text of the current page's speaker notes ('' when there are none) */
   getNotes: (slideIndex: number) => Promise<string>
+  getNotesFormatting: (slideIndex: number) => Promise<SlideNotesFormatting>
+  formatNotesRange: (op: FormatNotesRangeOp) => Promise<SlideNotesFormatting | null>
   /** Overwrite-write notes (into the pptx's notesSlide part); returns success */
   setNotes: (op: SetNotesOp) => Promise<boolean>
   /** All comments on a page (in add order) */

@@ -86,6 +86,159 @@ export function getSlideNotes(archive: PackageArchive, slidePath: string): strin
   return paras.join('\n')
 }
 
+export interface NotesEmphasisPatch {
+  bold?: boolean
+  italic?: boolean
+}
+
+export interface NotesFormattingRun {
+  start: number
+  end: number
+  bold: boolean
+  italic: boolean
+}
+
+export interface SlideNotesFormatting {
+  text: string
+  runs: NotesFormattingRun[]
+}
+
+interface NotesRunSlice extends NotesFormattingRun {
+  xml: string
+  xmlStart: number
+  rawText: string
+  textStart: number
+}
+
+function emphasisAttribute(xml: string, key: 'b' | 'i'): boolean | undefined {
+  const value = new RegExp(`\\s${key}=["']([^"']*)["']`).exec(xml)?.[1]
+  return value == null ? undefined : value === '1' || value === 'true'
+}
+
+/** Use the same paragraph/text contract as getSlideNotes, retaining XML byte anchors. */
+function notesRunSlices(xml: string): NotesRunSlice[] {
+  const body = findBodySp(xml)
+  if (!body) return []
+  const tx = /<p:txBody>([\s\S]*?)<\/p:txBody>/.exec(body.xml)
+  if (!tx) return []
+  const txStart = body.start + tx.index + '<p:txBody>'.length
+  const runs: NotesRunSlice[] = []
+  let offset = 0
+  for (const para of tx[1]!.matchAll(/<a:p>([\s\S]*?)<\/a:p>/g)) {
+    const defaults = /<a:defRPr\b[^>]*>/.exec(para[1]!)?.[0] ?? ''
+    const paraStart = txStart + para.index! + '<a:p>'.length
+    for (const run of para[1]!.matchAll(/<a:(r|fld)\b[^>]*>[\s\S]*?<\/a:\1>/g)) {
+      const text = /<a:t(?:\s[^>]*[^/>])?>([\s\S]*?)<\/a:t>/.exec(run[0])
+      if (!text) continue
+      const value = unescapeXml(text[1]!)
+      const rPr = /<a:rPr\b[^>]*>/.exec(run[0])?.[0] ?? ''
+      runs.push({
+        start: offset,
+        end: offset + value.length,
+        bold: emphasisAttribute(rPr, 'b') ?? emphasisAttribute(defaults, 'b') ?? false,
+        italic: emphasisAttribute(rPr, 'i') ?? emphasisAttribute(defaults, 'i') ?? false,
+        xml: run[0],
+        xmlStart: paraStart + run.index!,
+        rawText: text[1]!,
+        textStart: text.index + text[0].indexOf('>') + 1,
+      })
+      offset += value.length
+    }
+    offset++ // paragraph separator, including empty paragraphs
+  }
+  return runs
+}
+
+export function getSlideNotesFormatting(
+  archive: PackageArchive,
+  slidePath: string,
+): SlideNotesFormatting {
+  const text = getSlideNotes(archive, slidePath)
+  const path = notesPathForSlide(archive, slidePath)
+  const xml = path ? archive.readText(path) : null
+  const runs = xml
+    ? notesRunSlices(xml)
+        .filter((run) => run.start < text.length && run.end > run.start)
+        .map(({ start, end, bold, italic }) => ({ start, end, bold, italic }))
+    : []
+  return { text, runs }
+}
+
+/** XML entity and surrogate pairs must stay intact when splitting a run. */
+function rawTextOffset(raw: string, offset: number): number | null {
+  let decoded = 0
+  for (const token of raw.matchAll(/&(?:#[xX][0-9a-fA-F]+|#\d+|\w+);|[\s\S]/gu)) {
+    if (decoded === offset) return token.index!
+    decoded += unescapeXml(token[0]).length
+  }
+  return decoded === offset ? raw.length : null
+}
+
+function patchRunEmphasis(xml: string, patch: NotesEmphasisPatch): string {
+  const existing = /<a:rPr\b[^>]*(?:\/>|>[\s\S]*?<\/a:rPr>)/.exec(xml)
+  let properties = existing?.[0] ?? '<a:rPr/>'
+  for (const [key, value] of [
+    ['b', patch.bold],
+    ['i', patch.italic],
+  ] as const) {
+    if (value == null) continue
+    const attr = new RegExp(`\\s${key}=["'][^"']*["']`)
+    properties = attr.test(properties)
+      ? properties.replace(attr, ` ${key}="${value ? 1 : 0}"`)
+      : properties.replace(/^<a:rPr\b/, `<a:rPr ${key}="${value ? 1 : 0}"`)
+  }
+  return existing
+    ? xml.slice(0, existing.index) + properties + xml.slice(existing.index + existing[0].length)
+    : xml.replace(/^(<a:(?:r|fld)\b[^>]*>)/, `$1${properties}`)
+}
+
+/** Surgical notes run edits; callers own the normal transaction/save/undo lifecycle. */
+export function formatSlideNotesRange(
+  opened: OpenedPptx,
+  slideIndex: number,
+  start: number,
+  end: number,
+  patch: NotesEmphasisPatch,
+): boolean {
+  const slide = opened.deck.slides[slideIndex]
+  if (!slide || !Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end <= start)
+    return false
+  const path = notesPathForSlide(opened.archive, slide.path)
+  const xml = path ? opened.archive.readText(path) : null
+  if (!path || !xml || end > getSlideNotes(opened.archive, slide.path).length) return false
+  const edits: { start: number; end: number; xml: string }[] = []
+  for (const run of notesRunSlices(xml)) {
+    if (run.end <= start || run.start >= end) continue
+    if (
+      (patch.bold == null || patch.bold === run.bold) &&
+      (patch.italic == null || patch.italic === run.italic)
+    )
+      continue
+    const from = Math.max(start, run.start) - run.start
+    const to = Math.min(end, run.end) - run.start
+    const rawFrom = rawTextOffset(run.rawText, from)
+    const rawTo = rawTextOffset(run.rawText, to)
+    if (rawFrom == null || rawTo == null) return false
+    // A field has an identity: format whole fields, never duplicate their IDs by splitting.
+    if (run.xml.startsWith('<a:fld') && (from !== 0 || to !== run.end - run.start)) return false
+    const slice = (a: number, b: number) =>
+      run.xml.slice(0, run.textStart) +
+      run.rawText.slice(a, b) +
+      run.xml.slice(run.textStart + run.rawText.length)
+    const next =
+      (rawFrom ? slice(0, rawFrom) : '') +
+      patchRunEmphasis(slice(rawFrom, rawTo), patch) +
+      (rawTo < run.rawText.length ? slice(rawTo, run.rawText.length) : '')
+    edits.push({ start: run.xmlStart, end: run.xmlStart + run.xml.length, xml: next })
+  }
+  if (!edits.length) return false
+  let next = xml
+  for (const edit of edits.reverse())
+    next = next.slice(0, edit.start) + edit.xml + next.slice(edit.end)
+  setEntry(opened.archive, path, next)
+  return true
+}
+
 /** text (\n-separated) → notes txBody. */
 function buildNotesTxBody(text: string): string {
   const lines = text.split('\n')

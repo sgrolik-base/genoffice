@@ -116,6 +116,7 @@ import {
   slideDurableId,
   getSlideComments,
   getSlideNotes,
+  getSlideNotesFormatting,
   getSlideTransition,
   elementSpid,
   narrationSpids,
@@ -249,6 +250,7 @@ import type {
   ShowTiming,
   SetAnimationsOp,
   SetNotesOp,
+  FormatNotesRangeOp,
   SetSlideHiddenOp,
   SetTransitionOp,
   AddSectionOp,
@@ -4559,6 +4561,35 @@ export function registerSlidesIpc(): void {
     const session = sessions.get(e.sender.id)
     const slide = session?.opened.deck.slides[slideIndex]
     return session && slide ? getSlideNotes(session.opened.archive, slide.path) : ''
+  })
+
+  ipcMain.handle('slides:get-notes-formatting', (e, slideIndex: number) => {
+    const session = sessions.get(e.sender.id)
+    const slide = session?.opened.deck.slides[slideIndex]
+    return session && slide
+      ? getSlideNotesFormatting(session.opened.archive, slide.path)
+      : { text: '', runs: [] }
+  })
+
+  ipcMain.handle('slides:format-notes-range', (e, op: FormatNotesRangeOp) => {
+    const session = sessions.get(e.sender.id)
+    if (!session) return null
+    const result = sessionTxn(session, {
+      ops: [
+        {
+          op: 'formatNotesRange',
+          target: { slide: op.slideIndex },
+          start: op.start,
+          end: op.end,
+          ...(typeof op.patch?.bold === 'boolean' ? { bold: op.patch.bold } : {}),
+          ...(typeof op.patch?.italic === 'boolean' ? { italic: op.patch.italic } : {}),
+        },
+      ],
+    })
+    if (!result) return null
+    markMetaDirty(session)
+    const slide = session.opened.deck.slides[op.slideIndex]
+    return slide ? getSlideNotesFormatting(session.opened.archive, slide.path) : null
   })
 
   ipcMain.handle('slides:set-notes', (e, op: SetNotesOp) => {

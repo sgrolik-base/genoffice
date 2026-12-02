@@ -235,6 +235,16 @@ Moves the item at `seq` to position `to` (both 0-based, inside the timeline).
 { "op": "reorderAnimation", "target": { "slide": 0 }, "seq": 2, "to": 0 }
 ```
 
+### formatNotesRange (not-ai-callable)
+
+`{start,end,bold?,italic?} — target:{slide}; selected speaker-note emphasis`
+
+Applies bold and/or italic to a non-empty UTF-16 range in the existing plain
+speaker notes, including paragraph newlines in the offsets. Leaves surrounding
+notes and unrelated run properties intact. This is the presenter's selection
+formatting operation; it does not change canvas content. A partial selection
+inside a dynamic field is rejected so its field identity is never duplicated.
+
 ### setNotes
 
 `{text} — speaker notes`

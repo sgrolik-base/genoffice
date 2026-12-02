@@ -20,6 +20,7 @@ import { MorphStage } from './MorphStage'
 import { InkLayer, type InkStroke } from './ShowInk'
 import { mergeBroadcastUpdate } from '../../shared/slide-update'
 import { setImageSource } from '../image-loader'
+import { ShowAnnotationLayer } from './ShowAnnotations'
 
 const ANIMATED = ['fade', 'push', 'wipe', 'split', 'circle'] as const
 
@@ -153,7 +154,13 @@ export function AudienceView() {
   useEffect(() => {
     const offSync = window.slidesApi.onShowSync(setSync)
     const offInk = window.slidesApi.onShowInk((ev) => {
-      if (ev.type === 'clear') {
+      if (ev.type === 'annotations') {
+        setSync((current) =>
+          current && current.idx === ev.slideIndex
+            ? { ...current, annotations: ev.items }
+            : current,
+        )
+      } else if (ev.type === 'clear') {
         setStrokes([])
         setLaser(null)
       } else if (ev.type === 'laser') {
@@ -308,6 +315,7 @@ export function AudienceView() {
               </div>
             </div>
           )}
+          <ShowAnnotationLayer items={sync.annotations ?? []} width={fitW} height={fitH} />
           <InkLayer strokes={strokes} laser={laser} width={fitW} height={fitH} />
         </div>
       )}
